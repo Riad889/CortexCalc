@@ -25,6 +25,18 @@ uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
+For asynchronous background work, set `CELERY_BROKER_URL` to a reachable Redis
+instance and start a worker in another terminal:
+
+```powershell
+uv run celery -A config worker --loglevel=info
+```
+
+The `docker-compose.yml` in this directory runs PostgreSQL, Redis, the API, and
+the worker together. It is the recommended local setup for exercising tasks.
+The example task can be queued from Django code with
+`conversations.tasks.enqueue_example_task(payload)`.
+
 The default settings connect to PostgreSQL at `localhost:5432`. Database
 connection settings are in `[database]`; `DJANGO_DEBUG` and
 `DJANGO_ALLOWED_HOSTS` configure Django. For example, set
@@ -39,6 +51,9 @@ Context counting uses configurable `TOKENIZER_ENCODING` (default
 `cl100k_base`). This is a token-based estimate and may differ from a local
 model's tokenizer; use a larger safety margin when the exact tokenizer is
 unknown.
+
+`CELERY_BROKER_URL` defaults to `redis://localhost:6379/0`. Compose sets it to
+the internal Redis service URL automatically.
 
 Calculation operands and results use IEEE-754 double-precision floating point,
 matching Python's `float` behavior. Inputs and results must be finite; division
@@ -118,6 +133,20 @@ include the call ID, tool name, and raw arguments; completion events include
 the result, while failures include an error message. The final `message` event
 contains the persisted assistant message ID, role, and content. `agent_error`
 contains a stable error code and a user-facing message.
+
+## Background task tracking
+
+`BackgroundTaskRun` stores the Celery task UUID as its primary key along with
+the task name, queued/running/succeeded/failed status, lifecycle timestamps,
+and result or error message. The example task and enqueue helper are in
+`conversations/tasks.py`; chat endpoints continue running synchronously or
+streaming as before.
+
+This follows a common durable-work pattern: keep Redis for broker delivery and
+keep application-visible task lifecycle data in the relational database.
+Treat the task ID as a correlation key, not an exactly-once guarantee.
+Production task handlers should be idempotent and safe to retry, and task
+records should have an explicit retention policy as their volume grows.
 
 ## Tests
 

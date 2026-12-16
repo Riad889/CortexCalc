@@ -18,6 +18,7 @@ questions.
 
 - Frontend: React 19, Vite, Material UI, TanStack Query, Zustand
 - Backend: Django 6, Django REST Framework, Pydantic
+- Background jobs: Celery with Redis as the message broker
 - Database: PostgreSQL
 - Local model: Any OpenAI-compatible endpoint, including LM Studio
 - Package and test tooling: `npm`, `uv`, and `pytest`
@@ -37,6 +38,7 @@ Component-specific setup and architecture notes are available in
 - Python 3.15+
 - `uv`
 - Node.js and npm
+- Docker with Compose
 - PostgreSQL
 - An OpenAI-compatible local model server
 
@@ -100,24 +102,60 @@ npm run dev
 Open `http://localhost:5173`. The Vite development server proxies `/api`
 requests to `http://localhost:8000` by default.
 
+### Run the backend stack with Docker Compose
+
+Docker Compose starts PostgreSQL, Redis, the Django API, and a Celery worker.
+From the repository root, enter `backend/`, then initialize the database and
+start the services:
+
+```powershell
+cd backend
+docker compose up --build -d db redis
+docker compose run --rm backend uv run python manage.py migrate
+docker compose up --build -d backend celery-worker
+```
+
+The API is available at `http://localhost:8000`. Configure the model endpoint
+through `LM_STUDIO_BASE_URL` and `LM_STUDIO_MODEL` environment variables; the
+Compose default reaches a model server running on the host. Compose's default
+database password and Django secret key are for local development only.
+
+The sample background task can be queued from the backend container:
+
+```powershell
+cd backend
+docker compose exec backend uv run python manage.py shell -c "from conversations.tasks import enqueue_example_task; run = enqueue_example_task('example'); print(run.id)"
+```
+
+Use the printed UUID to inspect the durable run record:
+
+```powershell
+cd backend
+docker compose exec backend uv run python manage.py shell -c "from conversations.models import BackgroundTaskRun; print(BackgroundTaskRun.objects.get(pk='RUN_UUID').status)"
+```
+
+Its status and result remain in PostgreSQL independently of Redis queue
+retention. The existing chat HTTP and SSE endpoints are unchanged.
+
 ## Configuration
 
 The backend reads `backend/settings.toml`, then `backend/.secrets.toml`, and
 supports environment variable overrides. Key settings include:
 
-| Setting | Purpose | Default |
-|---|---|---|
-| `DJANGO_DEBUG` | Django debug mode | `true` |
-| `POSTGRES_DB` | PostgreSQL database name | `cortexcalc` |
-| `POSTGRES_USER` | PostgreSQL user | `postgres` |
-| `POSTGRES_PASSWORD` | PostgreSQL password | `postgres` |
-| `POSTGRES_HOST` | PostgreSQL host | `localhost` |
-| `POSTGRES_PORT` | PostgreSQL port | `5432` |
-| `LM_STUDIO_BASE_URL` | OpenAI-compatible API base URL | `http://localhost:1234/v1` |
-| `LM_STUDIO_MODEL` | Model served by LM Studio | Project-specific default |
-| `LLM_TIMEOUT` | Model request timeout in seconds | `120` |
-| `MAX_AGENT_ITERATIONS` | Maximum agent/tool loop iterations | `8` |
-| `CONTEXT_WINDOW_TOKENS` | Model context limit used for context building | `8192` |
+| Setting                 | Purpose                                       | Default                    |
+| ----------------------- | --------------------------------------------- | -------------------------- |
+| `DJANGO_DEBUG`          | Django debug mode                             | `true`                     |
+| `POSTGRES_DB`           | PostgreSQL database name                      | `cortexcalc`               |
+| `POSTGRES_USER`         | PostgreSQL user                               | `postgres`                 |
+| `POSTGRES_PASSWORD`     | PostgreSQL password                           | `postgres`                 |
+| `POSTGRES_HOST`         | PostgreSQL host                               | `localhost`                |
+| `POSTGRES_PORT`         | PostgreSQL port                               | `5432`                     |
+| `LM_STUDIO_BASE_URL`    | OpenAI-compatible API base URL                | `http://localhost:1234/v1` |
+| `LM_STUDIO_MODEL`       | Model served by LM Studio                     | Project-specific default   |
+| `LLM_TIMEOUT`           | Model request timeout in seconds              | `120`                      |
+| `MAX_AGENT_ITERATIONS`  | Maximum agent/tool loop iterations            | `8`                        |
+| `CONTEXT_WINDOW_TOKENS` | Model context limit used for context building | `8192`                     |
+| `CELERY_BROKER_URL`     | Redis broker URL used by Celery               | `redis://localhost:6379/0` |
 
 Set `VITE_API_BASE_URL` in `frontend/.env` to change the backend URL. The
 frontend uses the Vite proxy during development.
@@ -133,6 +171,14 @@ The backend exposes session and message endpoints under `/api/v1/`:
 - `GET /api/v1/sessions/{session_id}/messages/` retrieve message history
 - `POST /api/v1/sessions/{session_id}/messages/` send a message
 - `POST /api/v1/sessions/{session_id}/messages/stream/` stream a message as SSE
+
+Background tasks use a UUID Celery task ID as the primary key of a
+`BackgroundTaskRun` database row. The row records queued/running/succeeded/
+failed state, timestamps, and a JSON result or error message. This is the
+application-owned audit/status record; Redis is the broker, not the durable
+source of task history. For production jobs, make handlers idempotent and
+design for retries/redelivery rather than treating a task ID as an exactly-once
+guarantee.
 
 ## Checks
 

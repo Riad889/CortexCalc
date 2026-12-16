@@ -6,6 +6,7 @@ dependencies = [
     "django>=6.1.4<7.0.0",
     "djangorestframework>=3.18.3<4.0.0",
     "dynaconf>=3.3.5<4.0.0",
+    "celery[redis]>=5.5.0<6.0.0",
     "httpx>=0.29.0<0.30.0",
     "psycopg[binary]>=3.3.10<4.0.0",
     "ruff>=0.17.7<0.18.0",

@@ -12,10 +12,13 @@ name = ""
 user = ""
 password = ""
 host = ""
-port = "
+port = 5432
 
 [lmstudio]
 base_url = "http://localhost:1234/v1"
 model = "qwen/qwen3.5-9b"
 api_key = "lm-studio"
 timeout = 120.0
+
+[celery]
+broker_url = "redis://localhost:6379/0"
