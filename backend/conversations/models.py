@@ -137,6 +137,13 @@ class BackgroundTaskRun(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     task_name = models.CharField(max_length=200)
+    session = models.ForeignKey(
+        ConversationSession,
+        on_delete=models.CASCADE,
+        related_name="task_runs",
+        blank=True,
+        null=True,
+    )
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
@@ -154,5 +161,26 @@ class BackgroundTaskRun(models.Model):
             models.Index(
                 fields=["status", "created_at"],
                 name="task_run_status_created_idx",
+            ),
+        ]
+
+
+class BackgroundTaskEvent(models.Model):
+    run = models.ForeignKey(
+        BackgroundTaskRun,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    sequence = models.PositiveIntegerField()
+    name = models.CharField(max_length=64)
+    data = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sequence"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "sequence"],
+                name="uniq_task_event_sequence",
             ),
         ]

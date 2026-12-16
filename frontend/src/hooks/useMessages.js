@@ -1,9 +1,9 @@
 import { useCallback } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiErrorMessage } from '../api/errors.js'
+import { runMessageJob } from '../api/jobs.js'
 import { getMessages } from '../api/messages.js'
 import { isValidSessionId } from '../api/sessions.js'
-import { streamMessage } from '../api/streaming.js'
 import { sessionKeys } from './useSessionLifecycle.js'
 
 export const messageKeys = {
@@ -31,7 +31,7 @@ export function useConversationMessages(sessionId) {
 export function useSendMessage(sessionId) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: ({ content, options }) => streamMessage(sessionId, content, options),
+    mutationFn: ({ content, options }) => runMessageJob(sessionId, content, options),
     retry: 0,
     onSuccess: async () => {
       await queryClient.invalidateQueries({

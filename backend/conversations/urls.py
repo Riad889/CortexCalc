@@ -3,7 +3,7 @@ from django.urls import path
 from conversations.views import (
     SessionCollectionView,
     SessionDetailView,
-    SessionMessageStreamView,
+    SessionMessageJobDetailView,
     SessionMessagesView,
 )
 
@@ -22,8 +22,8 @@ urlpatterns = [
         name="session-messages",
     ),
     path(
-        "sessions/<uuid:session_id>/messages/stream/",
-        SessionMessageStreamView.as_view(),
-        name="session-message-stream",
+        "sessions/<uuid:session_id>/messages/jobs/<uuid:run_id>/",
+        SessionMessageJobDetailView.as_view(),
+        name="message-job-detail",
     ),
 ]

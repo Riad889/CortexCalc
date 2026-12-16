@@ -115,32 +115,26 @@ For a message request:
 - `POST /api/v1/sessions/` creates an anonymous session.
 - `GET /api/v1/sessions/{session_id}/` retrieves session metadata.
 - `GET /api/v1/sessions/{session_id}/messages/` returns paginated history.
-- `POST /api/v1/sessions/{session_id}/messages/` runs the agent and returns
-  persisted messages, tool activity, and the final response.
-- `POST /api/v1/sessions/{session_id}/messages/stream/` streams agent and
-  calculator activity as Server-Sent Events.
+- `POST /api/v1/sessions/{session_id}/messages/` queues the agent work in
+  Celery and returns `202 Accepted` with a run ID.
+- `GET /api/v1/sessions/{session_id}/messages/jobs/{run_id}/` returns job status
+  and progress events after the optional `after` sequence cursor.
 - `DELETE /api/v1/sessions/{session_id}/` deletes the session and its history.
 
-The regular message endpoint is synchronous; the stream endpoint emits
-`agent_started`, `tool_started`, `tool_completed`, `tool_failed`, `message`,
-`agent_completed`, and `agent_error` events. Events expose explicit tool calls
-and results, never private model reasoning.
-
-The stream endpoint accepts a `POST`, so consume it with `fetch` and read the
-response stream rather than using the browser's GET-only `EventSource` API.
-Each SSE event has an `event` name and a JSON `data` payload. Tool events
-include the call ID, tool name, and raw arguments; completion events include
-the result, while failures include an error message. The final `message` event
-contains the persisted assistant message ID, role, and content. `agent_error`
-contains a stable error code and a user-facing message.
+The API process validates and queues each message. The Celery worker saves the
+user message, builds model context, calls the LLM, executes tools, and persists
+the assistant exchange. The browser polls job status and uses the event cursor
+to fetch new `agent_started`, `tool_started`, `tool_completed`, `tool_failed`,
+`message`, `agent_completed`, and `agent_error` events. These expose tool
+activity and results, never private model reasoning.
 
 ## Background task tracking
 
 `BackgroundTaskRun` stores the Celery task UUID as its primary key along with
 the task name, queued/running/succeeded/failed status, lifecycle timestamps,
-and result or error message. The example task and enqueue helper are in
-`conversations/tasks.py`; chat endpoints continue running synchronously or
-streaming as before.
+and result or error message. `BackgroundTaskEvent` stores ordered progress
+events for polling clients. The example task and enqueue helpers are in
+`conversations/tasks.py`.
 
 This follows a common durable-work pattern: keep Redis for broker delivery and
 keep application-visible task lifecycle data in the relational database.

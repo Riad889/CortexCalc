@@ -1,6 +1,10 @@
 from rest_framework import serializers
 
-from conversations.models import ConversationSession, Message
+from conversations.models import (
+    BackgroundTaskEvent,
+    ConversationSession,
+    Message,
+)
 
 
 class CreateSessionSerializer(serializers.Serializer):
@@ -44,17 +48,8 @@ class SendMessageRequestSerializer(serializers.Serializer):
     content = serializers.CharField(allow_blank=False, trim_whitespace=True)
 
 
-class ToolActivitySerializer(serializers.Serializer):
-    tool_call_id = serializers.CharField()
-    tool_name = serializers.CharField()
-    arguments = serializers.CharField()
-    status = serializers.ChoiceField(choices=["completed", "failed"])
-    result = serializers.FloatField(allow_null=True)
-    error = serializers.CharField(allow_null=True)
-
-
-class SendMessageResponseSerializer(serializers.Serializer):
-    session_id = serializers.UUIDField()
-    response = serializers.CharField()
-    messages = MessageSerializer(many=True)
-    tool_activity = ToolActivitySerializer(many=True)
+class BackgroundTaskEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BackgroundTaskEvent
+        fields = ["sequence", "name", "data"]
+        read_only_fields = fields

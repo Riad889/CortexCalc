@@ -8,7 +8,7 @@ questions.
 ## Features
 
 - Anonymous, persistent chat sessions
-- Live agent and calculator activity through Server-Sent Events
+- Live agent and calculator activity from Celery jobs
 - Conversation history and editable session titles
 - Token-aware context and conversation summarization
 - Calculator tools for arithmetic and expression evaluation
@@ -134,8 +134,8 @@ cd backend
 docker compose exec backend uv run python manage.py shell -c "from conversations.models import BackgroundTaskRun; print(BackgroundTaskRun.objects.get(pk='RUN_UUID').status)"
 ```
 
-Its status and result remain in PostgreSQL independently of Redis queue
-retention. The existing chat HTTP and SSE endpoints are unchanged.
+Its status, progress events, and result remain in PostgreSQL independently of
+Redis queue retention.
 
 ## Configuration
 
@@ -169,16 +169,19 @@ The backend exposes session and message endpoints under `/api/v1/`:
 - `PATCH /api/v1/sessions/{session_id}/` rename a session
 - `DELETE /api/v1/sessions/{session_id}/` delete a session and its history
 - `GET /api/v1/sessions/{session_id}/messages/` retrieve message history
-- `POST /api/v1/sessions/{session_id}/messages/` send a message
-- `POST /api/v1/sessions/{session_id}/messages/stream/` stream a message as SSE
+- `POST /api/v1/sessions/{session_id}/messages/` queue a message and return
+  `202 Accepted` with a run ID
+- `GET /api/v1/sessions/{session_id}/messages/jobs/{run_id}/` poll task status
+  and new progress events using the `after` cursor
 
 Background tasks use a UUID Celery task ID as the primary key of a
 `BackgroundTaskRun` database row. The row records queued/running/succeeded/
-failed state, timestamps, and a JSON result or error message. This is the
-application-owned audit/status record; Redis is the broker, not the durable
-source of task history. For production jobs, make handlers idempotent and
-design for retries/redelivery rather than treating a task ID as an exactly-once
-guarantee.
+failed state, timestamps, and a JSON result or error message. Ordered
+`BackgroundTaskEvent` rows let clients poll tool activity incrementally. This
+is the application-owned audit/status record; Redis is the broker, not the
+durable source of task history. For production jobs, make handlers idempotent
+and design for retries/redelivery rather than treating a task ID as an
+exactly-once guarantee.
 
 ## Checks
 

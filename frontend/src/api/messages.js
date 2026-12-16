@@ -71,36 +71,3 @@ export async function getMessages(sessionId) {
     page += 1
   }
 }
-
-export async function sendMessage(sessionId, content) {
-  if (!isValidSessionId(sessionId)) {
-    throw new TypeError('A valid conversation session ID is required.')
-  }
-  if (typeof content !== 'string' || !content.trim()) {
-    throw new TypeError('Message content must not be empty.')
-  }
-
-  const response = await apiClient.post(
-    `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/`,
-    { content: content.trim() },
-    { timeout: 90_000 },
-  )
-  const data = response.data
-
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    data.session_id !== sessionId ||
-    typeof data.response !== 'string' ||
-    !Array.isArray(data.tool_activity)
-  ) {
-    throw new Error('The backend returned an invalid message response.')
-  }
-
-  return {
-    session_id: data.session_id,
-    response: data.response,
-    messages: validateMessages(data.messages),
-    tool_activity: data.tool_activity,
-  }
-}

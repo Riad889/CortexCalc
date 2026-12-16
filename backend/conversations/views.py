@@ -1,37 +1,29 @@
-"""HTTP layer for the conversations API.
+"""HTTP layer for the conversations API."""
 
-This module accepts or rejects requests, then delegates all conversation work
-to ConversationApplicationService. It should not contain database or LLM
-logic.
-"""
-
-import json
 from uuid import UUID
 
-from django.http import StreamingHttpResponse
+from celery.exceptions import OperationalError
+from django.urls import reverse
 from rest_framework import generics, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from agent.exceptions import AgentError, ContextWindowExceeded, LLMError
-from agent.orchestration import AgentEvent
-from agent.summarization import SummarizationError
-from agent.token_counter import TokenCounterConfigurationError
-from conversations.models import ConversationSession
+from conversations.models import BackgroundTaskRun, ConversationSession
 from conversations.serializers import (
+    BackgroundTaskEventSerializer,
     ConversationSessionSerializer,
     CreateSessionSerializer,
     MessageSerializer,
     RenameSessionSerializer,
     SendMessageRequestSerializer,
-    SendMessageResponseSerializer,
 )
 from conversations.services.application import (
     ConversationApplicationService,
     SessionNotFoundError,
 )
+from conversations.tasks import enqueue_message_task
 
 
 def _error_response(
@@ -149,91 +141,76 @@ class SessionMessagesView(generics.GenericAPIView):
             return session
 
         try:
-            result = service.send_message(
+            run = enqueue_message_task(
                 session,
                 request_serializer.validated_data["content"],
             )
-        except ContextWindowExceeded as exc:
+        except OperationalError:
             return _error_response(
-                "context_window_exceeded",
-                str(exc),
-                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        except AgentError as exc:
-            return _error_response(
-                "agent_error",
-                str(exc),
-                status.HTTP_502_BAD_GATEWAY,
-            )
-        except (LLMError, SummarizationError) as exc:
-            return _error_response(
-                "llm_error",
-                str(exc),
-                status.HTTP_502_BAD_GATEWAY,
-            )
-        except TokenCounterConfigurationError as exc:
-            return _error_response(
-                "configuration_error",
-                str(exc),
+                "task_queue_unavailable",
+                "The message could not be queued. Please try again.",
                 status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        tool_activity = [
+        status_url = reverse(
+            "conversations:message-job-detail",
+            kwargs={"session_id": session.id, "run_id": run.id},
+        )
+        return Response(
             {
-                "tool_call_id": outcome.tool_call_id,
-                "tool_name": outcome.tool_name,
-                "arguments": outcome.arguments,
-                "status": "failed" if outcome.error is not None else "completed",
-                "result": outcome.result,
-                "error": outcome.error,
-            }
-            for outcome in result.tool_calls
-        ]
-        response_data = {
-            "session_id": session.id,
-            "response": result.response,
-            "messages": [result.user_message, *result.generated_messages],
-            "tool_activity": tool_activity,
-        }
-        return Response(SendMessageResponseSerializer(response_data).data)
+                "run_id": run.id,
+                "session_id": session.id,
+                "status": run.status,
+                "status_url": status_url,
+            },
+            status=status.HTTP_202_ACCEPTED,
+            headers={"Location": status_url},
+        )
 
 
-class SessionMessageStreamView(APIView):
-    def post(
-        self, request: Request, session_id: UUID
-    ) -> Response | StreamingHttpResponse:
-        request_serializer = SendMessageRequestSerializer(data=request.data)
-        if not request_serializer.is_valid():
-            return _error_response(
-                "validation_error",
-                "The request body is invalid.",
-                status.HTTP_400_BAD_REQUEST,
-                request_serializer.errors,
-            )
-
+class SessionMessageJobDetailView(APIView):
+    def get(self, request: Request, session_id: UUID, run_id: UUID) -> Response:
         service = ConversationApplicationService()
         session = _get_session_response(service, session_id)
         if isinstance(session, Response):
             return session
 
-        events = service.stream_message(
-            session,
-            request_serializer.validated_data["content"],
-        )
-        response = StreamingHttpResponse(
-            (self._format_event(event) for event in events),
-            content_type="text/event-stream",
-        )
-        response["Cache-Control"] = "no-cache"
-        response["X-Accel-Buffering"] = "no"
-        return response
+        run = BackgroundTaskRun.objects.filter(
+            id=run_id,
+            session=session,
+        ).first()
+        if run is None:
+            return _error_response(
+                "task_not_found",
+                "Message task was not found.",
+                status.HTTP_404_NOT_FOUND,
+            )
 
-    @staticmethod
-    def _format_event(event: AgentEvent) -> str:
-        data = json.dumps(
-            event.data,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
+        try:
+            after = int(request.query_params.get("after", "0"))
+        except ValueError:
+            return _error_response(
+                "validation_error",
+                "The event cursor must be a non-negative integer.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        if after < 0:
+            return _error_response(
+                "validation_error",
+                "The event cursor must be a non-negative integer.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        events = list(run.events.filter(sequence__gt=after))
+        next_cursor = events[-1].sequence if events else after
+        return Response(
+            {
+                "run_id": run.id,
+                "session_id": session.id,
+                "status": run.status,
+                "events": BackgroundTaskEventSerializer(events, many=True).data,
+                "next_cursor": next_cursor,
+                "result": run.result,
+                "error": run.error_message or None,
+            }
         )
-        return f"event: {event.name}\ndata: {data}\n\n"

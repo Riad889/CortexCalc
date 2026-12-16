@@ -3,8 +3,9 @@
 The frontend is a JavaScript React app built with Vite. It provides the
 responsive chat shell, persistent light and dark MUI themes, API-backed
 anonymous sessions with rename support, persisted conversation history, and
-message composition. Messages use the backend's POST-based SSE endpoint to
-show live tool calls and results without exposing private model reasoning.
+message composition. Message requests run as Celery jobs; the frontend polls
+their status and ordered progress events to show live tool calls and results
+without exposing private model reasoning.
 
 The browser stores the known anonymous session IDs, active session pointer,
 and theme preference in local storage; messages and conversation titles remain

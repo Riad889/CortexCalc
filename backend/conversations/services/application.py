@@ -13,7 +13,6 @@ Memory details live in the context and persistence modules.
 
 import uuid
 from collections.abc import Generator
-from dataclasses import dataclass
 
 from django.db.models import QuerySet
 from django.db.utils import DatabaseError
@@ -28,7 +27,6 @@ from agent.orchestration import (
     AgentEvent,
     AgentIterationLimitError,
     AgentOrchestrator,
-    ToolCallOutcome,
 )
 from agent.summarization import SummarizationError
 from agent.token_counter import TokenCounterConfigurationError
@@ -38,14 +36,6 @@ from conversations.services.memory import ConversationMemoryManager
 
 class SessionNotFoundError(LookupError):
     pass
-
-
-@dataclass(frozen=True)
-class MessageSubmissionResult:
-    user_message: Message
-    generated_messages: tuple[Message, ...]
-    response: str
-    tool_calls: tuple[ToolCallOutcome, ...]
 
 
 class ConversationApplicationService:
@@ -67,33 +57,6 @@ class ConversationApplicationService:
     def rename_session(self, session: ConversationSession, title: str) -> None:
         session.title = title
         session.save(update_fields=["title", "updated_at"])
-
-    def send_message(
-        self,
-        session: ConversationSession,
-        content: str,
-    ) -> MessageSubmissionResult:
-        user_message = ConversationMemoryManager.save_user_message(session, content)
-        llm_client = LMStudioClient.from_django_settings()
-        try:
-            memory = ConversationMemoryManager.from_django_settings(llm_client)
-            orchestrator = AgentOrchestrator(llm_client)
-            context = memory.build_context(session, orchestrator.tool_schemas)
-            try:
-                agent_result = orchestrator.run(context)
-            except AgentIterationLimitError as exc:
-                memory.persist_iteration_limit(session, exc)
-                raise
-
-            generated_messages = memory.persist_agent_result(session, agent_result)
-            return MessageSubmissionResult(
-                user_message=user_message,
-                generated_messages=tuple(generated_messages),
-                response=agent_result.response,
-                tool_calls=agent_result.tool_calls,
-            )
-        finally:
-            llm_client.close()
 
     def stream_message(
         self,

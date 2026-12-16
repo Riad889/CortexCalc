@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as messageApi from '../api/messages.js'
-import * as streamingApi from '../api/streaming.js'
+import * as jobsApi from '../api/jobs.js'
 import { messageKeys, useConversationMessages, useSendMessage } from './useMessages.js'
 
 const sessionId = '550e8400-e29b-41d4-a716-446655440000'
@@ -41,14 +41,12 @@ afterEach(() => {
 })
 
 describe('useSendMessage', () => {
-  it('streams a message and refreshes persisted history on completion', async () => {
-    const streamMessageRequest = vi
-      .spyOn(streamingApi, 'streamMessage')
-      .mockResolvedValue({
-        session_id: sessionId,
-        response: 'The result is 5.',
-        message_id: String(assistantMessage.id),
-      })
+  it('submits a message job and refreshes persisted history on completion', async () => {
+    const messageJobRequest = vi.spyOn(jobsApi, 'runMessageJob').mockResolvedValue({
+      session_id: sessionId,
+      response: 'The result is 5.',
+      message_id: String(assistantMessage.id),
+    })
     vi.spyOn(messageApi, 'getMessages').mockResolvedValue([
       existingMessage,
       assistantMessage,
@@ -74,10 +72,6 @@ describe('useSendMessage', () => {
         assistantMessage,
       ])
     })
-    expect(streamMessageRequest).toHaveBeenCalledWith(
-      sessionId,
-      'Add 2 and 3.',
-      options,
-    )
+    expect(messageJobRequest).toHaveBeenCalledWith(sessionId, 'Add 2 and 3.', options)
   })
 })
