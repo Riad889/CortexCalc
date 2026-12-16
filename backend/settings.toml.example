@@ -1,0 +1,21 @@
+DJANGO_DEBUG = true
+DJANGO_SECRET_KEY = ""
+DJANGO_ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
+MAX_AGENT_ITERATIONS = 8
+CONTEXT_WINDOW_TOKENS = 8192
+LLM_MAX_OUTPUT_TOKENS = 1024
+CONTEXT_SAFETY_MARGIN_TOKENS = 512
+TOKENIZER_ENCODING = "cl100k_base"
+
+[database]
+name = ""
+user = ""
+password = ""
+host = ""
+port = "
+
+[lmstudio]
+base_url = "http://localhost:1234/v1"
+model = "qwen/qwen3.5-9b"
+api_key = "lm-studio"
+timeout = 120.0
